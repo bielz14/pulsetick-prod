@@ -1,0 +1,6 @@
+doctrine_migrations:
+    migrations_paths:
+        'DoctrineMigrations': '%kernel.project_dir%/migrations'
+    enable_profiler: false
+    # Each migration runs in its own transaction (PostgreSQL has transactional DDL).
+    transactional: true

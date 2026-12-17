@@ -1,0 +1,29 @@
+# Builds the four application images once, on a build machine (or CI), for every
+# server role. Needs no secrets.
+#   IMAGE_PREFIX=registry.example.com/pulsetick IMAGE_TAG=$(git rev-parse --short HEAD) \
+#     docker compose -f docker-compose.build.yml build    # make images
+#   ... docker compose -f docker-compose.build.yml push   # make push
+# Without a registry: make save -> copy the archive -> docker load on each server.
+name: pulsetick-build
+
+services:
+  core-symfony:
+    image: ${IMAGE_PREFIX:-pulsetick-prod}/core-symfony:${IMAGE_TAG:-latest}
+    build:
+      context: ./services/core-symfony
+      target: prod
+
+  booking-node:
+    image: ${IMAGE_PREFIX:-pulsetick-prod}/booking-node:${IMAGE_TAG:-latest}
+    build: ./services/booking-node
+
+  realtime-node:
+    image: ${IMAGE_PREFIX:-pulsetick-prod}/realtime-node:${IMAGE_TAG:-latest}
+    build: ./services/realtime-node
+
+  gateway:
+    image: ${IMAGE_PREFIX:-pulsetick-prod}/gateway:${IMAGE_TAG:-latest}
+    build:
+      context: ./frontend
+      additional_contexts:
+        nginxconf: ./docker/nginx

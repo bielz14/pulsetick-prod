@@ -1,0 +1,12 @@
+# Opaque refresh tokens in PostgreSQL (table refresh_tokens), see docs/api-contracts/auth.md.
+gesdinet_jwt_refresh_token:
+    refresh_token_class: App\Entity\RefreshToken
+    ttl: 1209600              # 14 days, AuthContract::REFRESH_TOKEN_TTL_SECONDS
+    # Rotation: every refresh deletes the presented token and returns a new one.
+    single_use: true
+    # Request body field AND response field (App\Security\AuthResponseListener).
+    token_parameter_name: refreshToken
+    return_expiration: true
+    return_expiration_parameter_name: refreshTokenExpiresAt
+    # Stored "username" = User::getUserIdentifier() = users.id (the JWT sub);
+    # the auth_refresh firewall loads the user through provider users_by_id.

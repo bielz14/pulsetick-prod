@@ -1,0 +1,17 @@
+.env
+secrets/jwt/
+node_modules/
+dist/
+backups/
+pulsetick-images-*.tar.gz
+
+# Per-role environment files (templates are deploy/<role>/.env.example)
+deploy/*/.env
+*.pem
+vendor/
+.idea/
+.vscode/
+docs/session-history.md
+
+# Empty CI/CD stubs (no jobs yet); GitHub would mark them as invalid workflows
+.github/workflows/deploy-*.yml

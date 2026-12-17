@@ -1,0 +1,48 @@
+monolog:
+    channels:
+        - deprecation
+
+when@dev:
+    monolog:
+        handlers:
+            main:
+                type: stream
+                path: php://stderr
+                level: debug
+                channels: ['!event']
+
+when@test:
+    monolog:
+        handlers:
+            main:
+                type: fingers_crossed
+                action_level: error
+                handler: nested
+                excluded_http_codes: [404, 405]
+                channels: ['!event']
+            nested:
+                type: stream
+                path: '%kernel.logs_dir%/%kernel.environment%.log'
+                level: debug
+
+when@prod:
+    monolog:
+        handlers:
+            # Containers: JSON to stderr, no log files. Bounded buffer so the
+            # long-lived Messenger worker cannot accumulate log records.
+            main:
+                type: fingers_crossed
+                action_level: error
+                handler: nested
+                buffer_size: 50
+                excluded_http_codes: [404, 405]
+                channels: ['!deprecation']
+            nested:
+                type: stream
+                path: php://stderr
+                level: info
+                formatter: monolog.formatter.json
+            console:
+                type: console
+                process_psr_3_messages: false
+                channels: ['!event', '!doctrine', '!deprecation']

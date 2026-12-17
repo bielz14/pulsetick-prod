@@ -1,0 +1,13 @@
+/.env.local
+/.env.local.php
+/.env.*.local
+/vendor/
+/var/
+/public/bundles/
+/.phpunit.cache/
+
+###> lexik/jwt-authentication-bundle ###
+# RS256 key pair (private.pem, public/public.pem): never commit.
+/config/jwt/*.pem
+/config/jwt/public/*.pem
+###< lexik/jwt-authentication-bundle ###

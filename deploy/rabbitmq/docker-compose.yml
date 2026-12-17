@@ -1,0 +1,30 @@
+# Role "rabbitmq": domain events between services. ONE server.
+#   cd deploy/rabbitmq && cp .env.example .env && docker compose up -d
+# Reached by: core, workers, booking, realtime (AMQP 5672 on BIND_IP).
+# Management UI: 127.0.0.1 only -> ssh -L 15672:127.0.0.1:15672 <server>.
+name: pulsetick-rabbitmq
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+    hostname: rabbitmq # stable node name so the data volume survives restarts
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-pulsetick}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
+    ports:
+      - "${BIND_IP:?set BIND_IP (private IP of this server) in .env}:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+volumes:
+  rabbitmq-data:

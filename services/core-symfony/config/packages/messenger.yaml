@@ -1,0 +1,95 @@
+framework:
+    messenger:
+        failure_transport: failed
+
+        buses:
+            messenger.bus.default:
+                middleware:
+                    # Long-lived worker: reconnect if PostgreSQL dropped an idle connection.
+                    - doctrine_ping_connection
+
+        transports:
+            async:
+                dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
+                retry_strategy:
+                    max_retries: 3
+                    delay: 1000
+                    multiplier: 2
+
+            # SeatReserved + SeatReleased from booking-node (plain JSON, see docs/api-contracts/events.json).
+            # Publisher contract: exchange "pulsetick.events" (topic), routing key = event name
+            # (see booking-node src/rabbitmq/publisher.ts), persistent delivery, application/json.
+            # ONE queue for both keys: booking publishes a release on the same channel after its
+            # reservation, and only a single queue preserves that order on the consumer side.
+            seat_events:
+                dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
+                serializer: App\Messenger\SeatEventJsonSerializer
+                options:
+                    exchange:
+                        name: pulsetick.events
+                        type: topic
+                    queues:
+                        core.seat_events:
+                            binding_keys: [SeatReserved, SeatReleased]
+                # Retries cover deadlocks / DB blips. Seat conflicts are unrecoverable and skip retries.
+                retry_strategy:
+                    max_retries: 5
+                    delay: 200
+                    multiplier: 2
+                    max_delay: 5000
+
+            # Transactional outbox for every event this service produces (OrderPaid,
+            # SeatReleased, SalesOpened, SalesClosed): dispatched inside the transaction of the state
+            # change (same DBAL connection); ContractEventRelayHandler forwards it to "events".
+            # Own worker (docker-compose "core-outbox-relay"): Symfony sends pg_notify on each
+            # insert and the worker LISTENs for up to get_notify_timeout ms, so it wakes right
+            # after the commit instead of polling once a second.
+            # Table messenger_messages is created by migration Version20261119100000.
+            # LISTEN/NOTIFY is on by default for PostgreSQL. "use_notify" is NOT a DSN option
+            # (doctrine-messenger rejects it there: "Unknown option found in DSN"); to turn it
+            # off, set options: { use_notify: false } on the transport instead.
+            outbox:
+                dsn: 'doctrine://default?queue_name=outbox&auto_setup=false&get_notify_timeout=1000'
+                retry_strategy:
+                    max_retries: 10
+                    delay: 1000
+                    multiplier: 2
+                    max_delay: 60000
+
+            # Publish-only: contract events (plain JSON) to exchange pulsetick.events,
+            # routing key = event name (AmqpStamp set by the relay). No queue is declared
+            # here — booking-node and realtime-node bind their own queues.
+            events:
+                dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
+                serializer: App\Messenger\ContractEventJsonSerializer
+                options:
+                    # Wait for the broker confirm; a timeout fails the relay and the outbox retries.
+                    confirm_timeout: 5
+                    exchange:
+                        name: pulsetick.events
+                        type: topic
+                    queues: []
+                retry_strategy:
+                    max_retries: 0
+
+            failed: 'doctrine://default?queue_name=failed'
+
+        routing:
+            App\Message\OrderPaid: outbox
+            App\Message\SeatReleased: outbox
+            App\Message\SalesOpened: outbox
+            App\Message\SalesClosed: outbox
+
+when@test:
+    framework:
+        messenger:
+            transports:
+                async: 'in-memory://'
+                seat_events:
+                    dsn: 'in-memory://'
+                    serializer: App\Messenger\SeatEventJsonSerializer
+                outbox: 'in-memory://'
+                events:
+                    dsn: 'in-memory://'
+                    serializer: App\Messenger\ContractEventJsonSerializer
+                failed: 'in-memory://'

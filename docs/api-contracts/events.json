@@ -1,0 +1,14 @@
+{
+  "title": "PulseTick RabbitMQ Events",
+  "formats": {
+    "uuid": "RFC 4122 UUID string, e.g. 0193a1b2-0000-7000-8000-000000000001",
+    "iso8601 with offset": "ISO 8601 date-time with a mandatory UTC designator or numeric offset (an absolute instant). Producers emit the extended form with seconds: 2026-11-18T12:10:00.000Z (JS toISOString) or 2026-11-18T15:10:00.000+03:00. A date-time without offset (local time) is invalid."
+  },
+  "events": {
+    "SeatReserved": { "eventId": "uuid", "concertId": "string", "seatId": "string", "userId": "string", "expiresAt": "iso8601 with offset" },
+    "SeatReleased": { "eventId": "uuid", "concertId": "string", "seatId": "string", "userId": "string", "reason": "expired | cancelled | payment_failed", "releasedAt": "iso8601 with offset" },
+    "OrderPaid": { "eventId": "uuid", "orderId": "string", "concertId": "string", "seatIds": ["string"], "userId": "string" },
+    "SalesOpened": { "eventId": "uuid", "concertId": "string", "soldSeatIds": ["string"], "openedAt": "iso8601 with offset" },
+    "SalesClosed": { "eventId": "uuid", "concertId": "string", "closedAt": "iso8601 with offset" }
+  }
+}

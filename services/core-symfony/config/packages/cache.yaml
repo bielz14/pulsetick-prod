@@ -1,0 +1,9 @@
+framework:
+    cache:
+        pools:
+            # Login throttling counters (security.yaml login_throttling.cache_pool).
+            # PostgreSQL, not the per-container filesystem cache: with several
+            # core-symfony servers the limit must be shared. Table: cache_items
+            # (migration Version20261120120000); expired rows pruned by RunMaintenanceHandler.
+            cache.login_throttling:
+                adapter: cache.adapter.doctrine_dbal

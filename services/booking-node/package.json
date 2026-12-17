@@ -1,0 +1,27 @@
+{
+  "name": "booking-node",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:integration": "tsx test/integration.ts"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.9",
+    "fastify": "^5.12.8",
+    "ioredis": "^5.11.1",
+    "jose": "^6.2.18"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.8",
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

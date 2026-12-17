@@ -1,0 +1,41 @@
+# Role "redis": seat locks, waiting room, Socket.io adapter. ONE server.
+#   cd deploy/redis && cp .env.example .env && docker compose up -d
+# Reached by: booking, realtime (port 6379 on BIND_IP, password required).
+name: pulsetick-redis
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    # noeviction: seat locks and waiting-room sets must never be silently evicted.
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-4gb}
+      - --maxmemory-policy
+      - noeviction
+      - --tcp-keepalive
+      - "60"
+    ports:
+      - "${BIND_IP:?set BIND_IP (private IP of this server) in .env}:${REDIS_PORT:-6379}:6379"
+    sysctls:
+      net.core.somaxconn: 4096
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  redis-data:

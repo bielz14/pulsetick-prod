@@ -1,0 +1,7 @@
+# nginx forwards /api/* here (booking hot path /api/booking/* goes to booking-node).
+controllers:
+    resource:
+        path: ../src/Controller/
+        namespace: App\Controller
+    type: attribute
+    prefix: /api

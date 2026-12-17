@@ -1,0 +1,16 @@
+# Local Prometheus (docker-compose.yml, UI: http://localhost:9090, alerts: /alerts).
+# realtime-node serves /metrics on its internal port; nginx never exposes it.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: realtime-node
+    # Docker DNS returns every replica of the service, so scaled instances are all scraped.
+    dns_sd_configs:
+      - names: [realtime-node]
+        type: A
+        port: 3002

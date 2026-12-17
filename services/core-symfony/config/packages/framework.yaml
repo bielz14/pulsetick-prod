@@ -1,0 +1,19 @@
+framework:
+    secret: '%env(APP_SECRET)%'
+    http_method_override: false
+    handle_all_throwables: true
+    # Stateless JSON API behind nginx: no PHP sessions (no session locks, no file I/O per request).
+    session: false
+    php_errors:
+        log: true
+    trusted_proxies: '%env(TRUSTED_PROXIES)%'
+    trusted_headers: ['x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-port', 'x-forwarded-host']
+
+when@test:
+    framework:
+        test: true
+
+when@prod:
+    framework:
+        router:
+            strict_requirements: null

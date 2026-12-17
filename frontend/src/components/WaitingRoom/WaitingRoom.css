@@ -1,0 +1,40 @@
+.waiting-room {
+  max-width: 480px;
+  margin: 48px auto;
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 16px;
+}
+
+.waiting-room__title {
+  margin: 0 0 16px;
+  font-size: 24px;
+}
+
+.waiting-room__position strong {
+  font-size: 32px;
+}
+
+.waiting-room__progress {
+  width: 100%;
+  height: 10px;
+}
+
+.waiting-room__hint {
+  color: #666;
+  font-size: 14px;
+}
+
+.waiting-room__warn {
+  color: #8a6100;
+}
+
+.waiting-room__error {
+  color: #b42318;
+}
+
+.waiting-room__left button {
+  padding: 8px 16px;
+  font-size: 16px;
+  cursor: pointer;
+}

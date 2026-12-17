@@ -1,0 +1,27 @@
+# Access tokens: docs/api-contracts/auth.md (values mirrored in App\Security\AuthContract).
+lexik_jwt_authentication:
+    # Private key: ONLY this service. Public key: config/jwt/public/, the only
+    # directory shared (read-only) with booking-node and realtime-node.
+    secret_key: '%env(resolve:JWT_PRIVATE_KEY_PATH)%'
+    public_key: '%env(resolve:JWT_PUBLIC_KEY_PATH)%'
+    pass_phrase: '%env(JWT_PASSPHRASE)%'
+
+    encoder:
+        signature_algorithm: RS256
+
+    token_ttl: 900          # AuthContract::ACCESS_TOKEN_TTL_SECONDS
+    clock_skew: 30          # AuthContract::CLOCK_SKEW_SECONDS
+    allow_no_expiration: false
+    # sub = User::getUserIdentifier() = users.id (UUID)
+    user_id_claim: sub
+
+    # Only "Authorization: Bearer <token>"; no cookie or query-string tokens.
+    token_extractors:
+        authorization_header:
+            enabled: true
+            prefix: Bearer
+            name: Authorization
+        cookie:
+            enabled: false
+        query_parameter:
+            enabled: false

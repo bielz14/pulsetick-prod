@@ -1,0 +1,45 @@
+# Role "postgres": the source of truth. ONE server.
+#   cd deploy/postgres && cp .env.example .env && docker compose up -d
+# Reached by: core, workers (port 5432 on BIND_IP, the private network only).
+name: pulsetick-postgres
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+    shm_size: 256mb
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pulsetick}
+      POSTGRES_USER: ${POSTGRES_USER:-pulsetick}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # Password auth (scram) for every remote connection.
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command:
+      - postgres
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:-400}
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-2GB}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-6GB}
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=512MB
+      - -c
+      - wal_compression=on
+      - -c
+      - log_min_duration_statement=500
+    ports:
+      - "${BIND_IP:?set BIND_IP (private IP of this server) in .env}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  postgres-data:

@@ -1,0 +1,63 @@
+# Alert rules for realtime-node. Metrics: services/realtime-node/src/metrics.ts.
+# Notification routing (Slack, e-mail, PagerDuty) needs an Alertmanager — not configured yet.
+#
+# Labelled counters (producer/event/...) are born at 1 on their first event, and increase()
+# needs a previous sample, so it reports 0 for a brand-new series. Every "something happened"
+# rule therefore also fires for series that did not exist N minutes ago (`x unless x offset N`).
+groups:
+  - name: realtime-node
+    rules:
+      - alert: RealtimeNodeDown
+        expr: up{job="realtime-node"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "realtime-node {{ $labels.instance }} is down"
+          description: "Live seat updates are not delivered from this instance."
+
+      - alert: RealtimeDeadLetterQueueNotEmpty
+        # max: every replica reports the same queue.
+        expr: max by (queue) (realtime_dlq_messages) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} message(s) in {{ $labels.queue }}"
+          description: >-
+            Seat events no correct update could be built from. Nothing consumes the DLQ:
+            inspect the messages (RabbitMQ UI) and fix the producer, then purge.
+
+      - alert: RealtimeEventsDeadLettered
+        expr: >-
+          (sum by (producer, event, reason) (increase(realtime_events_dead_lettered_total[5m])) > 0)
+          or
+          (sum by (producer, event, reason) (realtime_events_dead_lettered_total unless realtime_events_dead_lettered_total offset 5m) > 0)
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.producer }} sends unusable {{ $labels.event }}: {{ $labels.reason }}"
+          description: "These seat updates never reach the hall. See the 'Events violating' log line for a sample."
+
+      - alert: RealtimeContractViolations
+        expr: >-
+          (sum by (producer, event, field, issue) (increase(realtime_contract_violations_total[10m])) > 0)
+          or
+          (sum by (producer, event, field, issue) (realtime_contract_violations_total unless realtime_contract_violations_total offset 10m) > 0)
+        labels: { severity: info }
+        annotations:
+          summary: "{{ $labels.producer }} breaks events.json: {{ $labels.event }}.{{ $labels.field }} {{ $labels.issue }}"
+          description: "Still broadcast (tolerant reader), but the producer violates docs/api-contracts/events.json."
+
+      - alert: RealtimeBatchFlushFailing
+        expr: sum(increase(realtime_batch_flush_failures_total[5m])) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Seat update batches fail to emit (Redis adapter)"
+          description: "Messages stay unacked and are retried; clients see stale seat maps."
+
+      - alert: RealtimeBufferBacklog
+        expr: max(realtime_batch_buffer_messages) > 1000
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} seat events buffered and not yet emitted"
+          description: "Emission is slower than intake or Redis is unavailable (buffer is capped by RABBITMQ_PREFETCH)."

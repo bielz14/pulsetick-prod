@@ -1,0 +1,71 @@
+.hall-map {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hall-map__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.hall-map__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hall-map__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hall-map__banner {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #fff4d6;
+  color: #6b4e00;
+  font-size: 14px;
+}
+
+.hall-map__svg {
+  width: 100%;
+  height: auto;
+  user-select: none;
+  /* Isolate layout/paint of the plan from the rest of the page. */
+  contain: layout paint;
+}
+
+.hall-map__svg--stale {
+  opacity: 0.6;
+}
+
+/* Colors via classes: a status change flips one attribute, no inline styles. */
+.seat--available {
+  fill: #3fa66b;
+  cursor: pointer;
+}
+.seat--available:hover {
+  fill: #2c7a4d;
+}
+.seat--selected {
+  fill: #2f6fed;
+  cursor: pointer;
+}
+.seat--mine {
+  fill: #8b5cf6;
+}
+.seat--reserved {
+  fill: #f2b544;
+}
+.seat--sold {
+  fill: #c4c7cc;
+}

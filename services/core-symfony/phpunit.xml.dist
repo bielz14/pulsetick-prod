@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         colors="true"
+         bootstrap="tests/bootstrap.php"
+         cacheDirectory=".phpunit.cache"
+         failOnRisky="true"
+         failOnWarning="true">
+    <php>
+        <ini name="display_errors" value="1"/>
+        <ini name="error_reporting" value="-1"/>
+        <!-- Both: docker-compose exports APP_ENV=dev, and KernelTestCase reads $_ENV before $_SERVER. -->
+        <env name="APP_ENV" value="test" force="true"/>
+        <server name="APP_ENV" value="test" force="true"/>
+        <server name="SHELL_VERBOSITY" value="-1"/>
+    </php>
+
+    <testsuites>
+        <testsuite name="unit">
+            <directory>tests/Contract</directory>
+            <directory>tests/Controller</directory>
+            <directory>tests/Messenger</directory>
+            <directory>tests/MessageHandler</directory>
+            <directory>tests/Service</directory>
+            <directory>tests/Security</directory>
+        </testsuite>
+        <!-- Needs PostgreSQL (pulsetick_test) with migrations applied. -->
+        <testsuite name="integration">
+            <directory>tests/Integration</directory>
+        </testsuite>
+        <!-- HTTP kernel + PostgreSQL + JWT key pair (config/jwt). -->
+        <testsuite name="functional">
+            <directory>tests/Functional</directory>
+        </testsuite>
+    </testsuites>
+
+    <source>
+        <include>
+            <directory>src</directory>
+        </include>
+    </source>
+</phpunit>

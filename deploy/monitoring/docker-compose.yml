@@ -1,0 +1,33 @@
+# Role "monitoring": Prometheus (alert rules: docker/prometheus/alerts.yml). ONE server.
+#   cd deploy/monitoring && cp .env.example .env && docker compose up -d
+# UI on 127.0.0.1 only: ssh -L 9090:127.0.0.1:9090 <server> -> http://localhost:9090
+name: pulsetick-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+    environment:
+      REALTIME_TARGETS: ${REALTIME_TARGETS:?set REALTIME_TARGETS in .env}
+      RETENTION: ${PROMETHEUS_RETENTION:-30d}
+    # Turns REALTIME_TARGETS (host:port,...) into a file_sd target list, then starts
+    # Prometheus. Changing the list: docker compose up -d --force-recreate.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /prometheus/sd
+        t=$$(echo "$$REALTIME_TARGETS" | tr ',' '\n' | sed '/^$$/d; s/.*/"&"/' | paste -sd, -)
+        echo "[{\"targets\":[$$t]}]" > /prometheus/sd/realtime-node.json
+        exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=$${RETENTION:-30d}
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../docker/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+
+volumes:
+  prometheus-data:

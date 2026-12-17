@@ -1,0 +1,332 @@
+# PulseTick — PRODUCTION stack, ALL ROLES ON ONE Docker host (small installs, staging).
+# Services on separate servers: deploy/<role>/docker-compose.yml, see DEPLOY.md.
+#
+#   cp .env.example .env      # fill in every CHANGE_ME (see DEPLOY.md)
+#   docker compose up -d --build
+#
+# Differences from the dev stack:
+#   - images contain the code (no bind mounts), built for production
+#     (PHP-FPM + OPcache preload, compiled Node, static React build served by nginx);
+#   - all secrets come from .env and are REQUIRED (compose refuses to start without them);
+#   - PostgreSQL / Redis / RabbitMQ are not published; admin UIs only on 127.0.0.1;
+#   - JWT key pair generated once into ./secrets/jwt (never inside an image);
+#   - database migrations run as a one-shot service before the application starts;
+#   - log rotation, health checks, restart policies, graceful stop for workers.
+#
+# Routing (docker/nginx/default.conf, built into the "gateway" image):
+#   /api/booking/* -> booking-node:3001   /api/* -> core-symfony:9000 (FastCGI)
+#   /ws/*          -> realtime-node:3002  /      -> React build
+
+name: pulsetick-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+# Every core service runs one image; only core-symfony builds it (parallel builds of
+# the same tag would collide), the others never pull it from a registry.
+x-core: &core
+  image: ${IMAGE_PREFIX:-pulsetick-prod}/core-symfony:${IMAGE_TAG:-latest}
+  pull_policy: never
+  restart: unless-stopped
+  logging: *logging
+  environment: &core-env
+    APP_ENV: prod
+    APP_DEBUG: "0"
+    APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
+    TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,PRIVATE_SUBNETS}
+    DATABASE_URL: postgresql://${POSTGRES_USER:-pulsetick}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-pulsetick}?serverVersion=16&charset=utf8
+    MESSENGER_TRANSPORT_DSN: amqp://${RABBITMQ_USER:-pulsetick}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}@rabbitmq:5672/%2f/messages
+    SEAT_LOCK_TTL_SEC: ${SEAT_LOCK_TTL_SEC:-600} # MUST equal booking-node
+    JWT_PRIVATE_KEY_PATH: /run/secrets/jwt/private.pem
+    JWT_PUBLIC_KEY_PATH: /run/secrets/jwt/public/public.pem
+    JWT_PASSPHRASE: ${JWT_PASSPHRASE:?set JWT_PASSPHRASE in .env}
+    PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:?set PAYMENT_PROVIDER in .env}
+    PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?set PAYMENT_WEBHOOK_SECRET in .env}
+    PHP_FPM_MAX_CHILDREN: ${PHP_FPM_MAX_CHILDREN:-32}
+  volumes:
+    - ./secrets/jwt:/run/secrets/jwt:ro
+  networks: [backend]
+
+# Long-lived console workers: run as www-data, get SIGTERM and time to finish the
+# current message; memory/time limits make them restart periodically (leak guard).
+x-core-worker: &core-worker
+  <<: *core
+  user: www-data
+  stop_grace_period: 30s
+  healthcheck:
+    disable: true
+  depends_on: &core-depends
+    core-migrate:
+      condition: service_completed_successfully
+    rabbitmq:
+      condition: service_healthy
+
+x-node: &node
+  restart: unless-stopped
+  logging: *logging
+  init: true
+  stop_grace_period: 20s
+  ulimits:
+    nofile: { soft: 65535, hard: 65535 }
+  volumes:
+    # Public key only: tokens are verified locally (docs/api-contracts/auth.md).
+    - ./secrets/jwt/public:/run/secrets/pulsetick-jwt:ro
+  depends_on:
+    jwt-keys:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+  networks: [backend]
+
+services:
+  # ---------------------------------------------------------------- infrastructure
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *logging
+    shm_size: 256mb
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pulsetick}
+      POSTGRES_USER: ${POSTGRES_USER:-pulsetick}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    command:
+      - postgres
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:-300}
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-1GB}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-3GB}
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - wal_compression=on
+      - -c
+      - log_min_duration_statement=500
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [backend]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    # noeviction: seat locks and waiting-room sets must never be silently evicted.
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-2gb}
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    restart: unless-stopped
+    logging: *logging
+    hostname: rabbitmq # stable node name so the data volume survives restarts
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-pulsetick}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672" # management UI: local only (ssh -L ...)
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+    networks: [backend]
+
+  # ---------------------------------------------------------------- one-shot setup
+  # RS256 key pair for access tokens, generated on the first start into ./secrets/jwt
+  # (no-op afterwards). Private key: core-symfony only; public/: booking + realtime.
+  jwt-keys:
+    <<: *core
+    restart: "no"
+    user: root
+    volumes:
+      - ./secrets/jwt:/run/secrets/jwt
+    command:
+      - sh
+      - -c
+      - >-
+        php bin/console lexik:jwt:generate-keypair --skip-if-exists
+        && chown -R www-data:www-data /run/secrets/jwt
+        && chmod 600 /run/secrets/jwt/private.pem
+        && chmod 755 /run/secrets/jwt/public
+        && chmod 644 /run/secrets/jwt/public/public.pem
+    healthcheck:
+      disable: true
+    depends_on: {}
+
+  # Applies pending Doctrine migrations, then exits; the application waits for it.
+  core-migrate:
+    <<: *core
+    restart: "no"
+    user: www-data
+    command: ["php", "bin/console", "doctrine:migrations:migrate", "--no-interaction", "--allow-no-migration"]
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------- core-symfony
+  core-symfony:
+    <<: *core
+    build:
+      context: ./services/core-symfony
+      target: prod
+    pull_policy: build
+    depends_on:
+      <<: *core-depends
+      jwt-keys:
+        condition: service_completed_successfully
+
+  core-worker:
+    <<: *core-worker
+    command:
+      - php
+      - bin/console
+      - messenger:consume
+      - seat_events # SeatReserved + SeatReleased, one queue to keep their order
+      - async
+      - --memory-limit=256M
+      - --time-limit=3600
+
+  # Outbox -> RabbitMQ; wakes on PostgreSQL NOTIFY right after each commit.
+  core-outbox-relay:
+    <<: *core-worker
+    command: ["php", "bin/console", "messenger:consume", "outbox", "--sleep=0.05", "--memory-limit=128M", "--time-limit=3600"]
+
+  # PostgreSQL arbiter of seat holds (every 200 ms), sales closing, refund retries.
+  core-expirer:
+    <<: *core-worker
+    command: ["php", "bin/console", "app:holds:expire", "--interval-ms=200", "--time-limit=3600"]
+
+  # Safety-net maintenance every 60 s.
+  core-scheduler:
+    <<: *core-worker
+    command: ["php", "bin/console", "messenger:consume", "scheduler_maintenance", "--memory-limit=128M", "--time-limit=3600"]
+
+  # ---------------------------------------------------------------- Node services
+  booking-node:
+    <<: *node
+    build: ./services/booking-node
+    image: ${IMAGE_PREFIX:-pulsetick-prod}/booking-node:${IMAGE_TAG:-latest}
+    # Stateless (all state in Redis): scale with BOOKING_REPLICAS, then restart gateway.
+    deploy:
+      replicas: ${BOOKING_REPLICAS:-2}
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pulsetick}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      EVENTS_EXCHANGE: pulsetick.events
+      SEAT_LOCK_TTL_SEC: ${SEAT_LOCK_TTL_SEC:-600} # MUST equal core-symfony
+      HOLD_GRACE_SEC: ${HOLD_GRACE_SEC:-120}
+      JWT_PUBLIC_KEY_FILE: /run/secrets/pulsetick-jwt/public.pem
+      # No DATABASE_URL on purpose: direct PostgreSQL access is forbidden here.
+
+  realtime-node:
+    <<: *node
+    build: ./services/realtime-node
+    image: ${IMAGE_PREFIX:-pulsetick-prod}/realtime-node:${IMAGE_TAG:-latest}
+    # Clients use the WebSocket transport only (no long-polling), so replicas need no
+    # sticky sessions; rooms are shared through the Redis adapter.
+    deploy:
+      replicas: ${REALTIME_REPLICAS:-1}
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pulsetick}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      JWT_PUBLIC_KEY_FILE: /run/secrets/pulsetick-jwt/public.pem
+
+  # ---------------------------------------------------------------- edge
+  gateway:
+    build:
+      context: ./frontend
+      additional_contexts:
+        nginxconf: ./docker/nginx
+    image: ${IMAGE_PREFIX:-pulsetick-prod}/gateway:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *logging
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+    environment:
+      # Docker DNS names: every replica of a service is an upstream server.
+      BOOKING_UPSTREAMS: booking-node:3001
+      CORE_UPSTREAMS: core-symfony:9000
+      REALTIME_UPSTREAMS: realtime-node:3002
+      REAL_IP_FROM: ${REAL_IP_FROM:-}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    # nginx resolves upstream hosts at startup: every backend must be up.
+    depends_on:
+      booking-node:
+        condition: service_healthy
+      core-symfony:
+        condition: service_healthy
+      realtime-node:
+        condition: service_healthy
+    networks: [backend]
+
+  # ---------------------------------------------------------------- monitoring
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    logging: *logging
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090" # local only
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - realtime-node
+    networks: [backend]
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
+  rabbitmq-data:
+  prometheus-data:

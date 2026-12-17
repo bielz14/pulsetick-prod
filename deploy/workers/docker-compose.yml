@@ -1,0 +1,60 @@
+# Role "workers": database migrations + background processes of core-symfony.
+# EXACTLY ONE server: seat_events must keep one consumer (event order), the scheduler
+# must not run twice. Deploy this role FIRST on every release: it migrates the schema.
+#   cd deploy/workers && cp .env.example .env && docker compose up -d
+# Needs: postgres, rabbitmq; ../../secrets/jwt. Publishes no ports.
+name: pulsetick-workers
+
+x-core: &core
+  image: ${IMAGE_PREFIX:-pulsetick-prod}/core-symfony:${IMAGE_TAG:-latest}
+  restart: unless-stopped
+  user: www-data
+  logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+  environment:
+    APP_ENV: prod
+    APP_DEBUG: "0"
+    APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
+    DATABASE_URL: postgresql://${POSTGRES_USER:-pulsetick}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${POSTGRES_HOST:?set POSTGRES_HOST in .env}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-pulsetick}?serverVersion=16&charset=utf8
+    MESSENGER_TRANSPORT_DSN: amqp://${RABBITMQ_USER:-pulsetick}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}@${RABBITMQ_HOST:?set RABBITMQ_HOST in .env}:${RABBITMQ_PORT:-5672}/%2f/messages
+    SEAT_LOCK_TTL_SEC: ${SEAT_LOCK_TTL_SEC:-600} # MUST equal core and booking
+    JWT_PRIVATE_KEY_PATH: /run/secrets/jwt/private.pem
+    JWT_PUBLIC_KEY_PATH: /run/secrets/jwt/public/public.pem
+    JWT_PASSPHRASE: ${JWT_PASSPHRASE:?set JWT_PASSPHRASE in .env}
+    PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:?set PAYMENT_PROVIDER in .env}
+    PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?set PAYMENT_WEBHOOK_SECRET in .env}
+  volumes:
+    - ${JWT_DIR:-../../secrets/jwt}:/run/secrets/jwt:ro
+  # SIGTERM, then time to finish the current message.
+  stop_grace_period: 30s
+  healthcheck:
+    disable: true
+  depends_on:
+    core-migrate:
+      condition: service_completed_successfully
+
+services:
+  # Applies pending Doctrine migrations, then exits; the workers wait for it.
+  core-migrate:
+    <<: *core
+    restart: "no"
+    command: ["php", "bin/console", "doctrine:migrations:migrate", "--no-interaction", "--allow-no-migration"]
+    depends_on: {}
+
+  core-worker:
+    <<: *core
+    command: ["php", "bin/console", "messenger:consume", "seat_events", "async", "--memory-limit=256M", "--time-limit=3600"]
+
+  # Outbox -> RabbitMQ; wakes on PostgreSQL NOTIFY right after each commit.
+  core-outbox-relay:
+    <<: *core
+    command: ["php", "bin/console", "messenger:consume", "outbox", "--sleep=0.05", "--memory-limit=128M", "--time-limit=3600"]
+
+  # PostgreSQL arbiter of seat holds (every 200 ms), sales closing, refund retries.
+  core-expirer:
+    <<: *core
+    command: ["php", "bin/console", "app:holds:expire", "--interval-ms=200", "--time-limit=3600"]
+
+  # Safety-net maintenance every 60 s (+ pruning of login throttling counters).
+  core-scheduler:
+    <<: *core
+    command: ["php", "bin/console", "messenger:consume", "scheduler_maintenance", "--memory-limit=128M", "--time-limit=3600"]

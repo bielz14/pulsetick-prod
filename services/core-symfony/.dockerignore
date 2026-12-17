@@ -1,0 +1,11 @@
+vendor/
+var/
+.env.local
+.env.*.local
+.env.test
+.phpunit.cache/
+tests/
+phpunit.xml.dist
+# JWT keys are mounted at runtime, never baked into the image
+config/jwt/
+*.log

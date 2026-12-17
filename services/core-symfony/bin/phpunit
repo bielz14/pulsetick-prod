@@ -1,0 +1,10 @@
+#!/usr/bin/env php
+<?php
+
+// `php bin/phpunit` entry point referenced in CLAUDE.md.
+if (!is_file(dirname(__DIR__).'/vendor/phpunit/phpunit/phpunit')) {
+    fwrite(STDERR, "PHPUnit is missing. Run \"composer install\".\n");
+    exit(1);
+}
+
+require dirname(__DIR__).'/vendor/phpunit/phpunit/phpunit';

@@ -1,0 +1,31 @@
+# Role "realtime": realtime-node, live seat updates over WebSocket. 1..N servers.
+#   cd deploy/realtime && cp .env.example .env && docker compose up -d
+# Needs: redis (Socket.io adapter, shared rooms), rabbitmq; public JWT key.
+# Reached by: gateway (/ws), monitoring (/metrics) on BIND_IP.
+# Clients use the WebSocket transport only, so no sticky sessions are needed:
+# REALTIME_REPLICAS processes per server on ports REALTIME_PORTS, all listed in the
+# gateway's REALTIME_UPSTREAMS and the monitoring's REALTIME_TARGETS.
+name: pulsetick-realtime
+
+services:
+  realtime-node:
+    image: ${IMAGE_PREFIX:-pulsetick-prod}/realtime-node:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+    init: true
+    stop_grace_period: 20s
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+    deploy:
+      replicas: ${REALTIME_REPLICAS:-1}
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@${REDIS_HOST:?set REDIS_HOST in .env}:${REDIS_PORT:-6379}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pulsetick}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}@${RABBITMQ_HOST:?set RABBITMQ_HOST in .env}:${RABBITMQ_PORT:-5672}
+      JWT_PUBLIC_KEY_FILE: /run/secrets/pulsetick-jwt/public.pem
+    volumes:
+      - ${JWT_PUBLIC_DIR:-../../secrets/jwt/public}:/run/secrets/pulsetick-jwt:ro
+    ports:
+      - "${BIND_IP:?set BIND_IP (private IP of this server) in .env}:${REALTIME_PORTS:-3002}:3002"

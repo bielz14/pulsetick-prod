@@ -1,0 +1,94 @@
+security:
+    password_hashers:
+        App\Entity\User:
+            algorithm: auto
+
+    providers:
+        # Login: e-mail + password.
+        users_by_email:
+            entity:
+                class: App\Entity\User
+                property: email
+        # Refresh: the refresh token stores users.id (the JWT sub).
+        users_by_id:
+            entity:
+                class: App\Entity\User
+                property: id
+        # API: the user is built from the verified token alone — no DB query per request.
+        jwt:
+            lexik_jwt: ~
+
+    firewalls:
+        dev:
+            pattern: ^/(_profiler|_wdt)/
+            security: false
+
+        auth_login:
+            pattern: ^/api/auth/login$
+            stateless: true
+            provider: users_by_email
+            json_login:
+                check_path: auth_login
+                username_path: email
+                password_path: password
+                success_handler: lexik_jwt_authentication.handler.authentication_success
+                failure_handler: lexik_jwt_authentication.handler.authentication_failure
+            # Per e-mail+IP and per IP; 429 too_many_attempts (AuthResponseListener).
+            login_throttling:
+                max_attempts: 5
+                interval: '1 minute'
+                # Shared by all core-symfony servers (config/packages/cache.yaml).
+                cache_pool: cache.login_throttling
+
+        auth_refresh:
+            pattern: ^/api/auth/refresh$
+            stateless: true
+            provider: users_by_id
+            refresh_jwt:
+                check_path: auth_refresh
+                # Same failure path as login, so AuthResponseListener formats the 401.
+                failure_handler: lexik_jwt_authentication.handler.authentication_failure
+
+        # register / logout authenticate nobody.
+        auth_public:
+            pattern: ^/api/auth/(register|logout)$
+            security: false
+
+        # Public, cacheable hall plan. Its own firewall WITHOUT the jwt authenticator:
+        # under "api" an expired or broken "Authorization: Bearer" header (which the
+        # frontend sends on every call once logged in) would fail authentication
+        # with 401 even though the route is PUBLIC_ACCESS.
+        public_hall:
+            pattern: ^/api/events/[^/]+/hall$
+            stateless: true
+            provider: jwt
+
+        # PSP -> core server-to-server calls: no JWT; the provider adapter checks the
+        # signature over the raw body (PaymentWebhookController).
+        payment_webhooks:
+            pattern: ^/api/payments/webhook/
+            security: false
+
+        api:
+            pattern: ^/api/
+            stateless: true
+            provider: jwt
+            jwt: ~
+
+    access_control:
+        - { path: ^/api/auth/, roles: PUBLIC_ACCESS }
+        - { path: ^/api/payments/webhook/, roles: PUBLIC_ACCESS, methods: [POST] }
+        - { path: ^/api/events/[^/]+/hall$, roles: PUBLIC_ACCESS, methods: [GET] }
+        # Everything else under /api needs a valid access token. A new public
+        # endpoint needs its own PUBLIC_ACCESS rule (and firewall) above.
+        - { path: ^/api/, roles: IS_AUTHENTICATED_FULLY }
+
+when@test:
+    security:
+        password_hashers:
+            # Fast hashing in tests only.
+            App\Entity\User:
+                algorithm: auto
+                cost: 4
+                time_cost: 3
+                memory_cost: 10

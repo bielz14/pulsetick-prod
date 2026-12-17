@@ -1,0 +1,36 @@
+# Role "booking": booking-node, the hot path (waiting room, seat locks). 1..N servers.
+#   cd deploy/booking && cp .env.example .env && docker compose up -d
+# Needs: redis, rabbitmq; ../../secrets/jwt/public/public.pem (public key only).
+# Reached by: gateway (HTTP on BIND_IP). Stateless: everything lives in Redis.
+#
+# One Node.js process uses one CPU core, so a server runs BOOKING_REPLICAS processes,
+# each on its own host port from BOOKING_PORTS (e.g. 4 replicas -> 3001-3004). List
+# every server:port in the gateway's BOOKING_UPSTREAMS.
+name: pulsetick-booking
+
+services:
+  booking-node:
+    image: ${IMAGE_PREFIX:-pulsetick-prod}/booking-node:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+    init: true
+    stop_grace_period: 20s
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+    deploy:
+      replicas: ${BOOKING_REPLICAS:-1}
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@${REDIS_HOST:?set REDIS_HOST in .env}:${REDIS_PORT:-6379}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pulsetick}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}@${RABBITMQ_HOST:?set RABBITMQ_HOST in .env}:${RABBITMQ_PORT:-5672}
+      EVENTS_EXCHANGE: pulsetick.events
+      SEAT_LOCK_TTL_SEC: ${SEAT_LOCK_TTL_SEC:-600} # MUST equal core and workers
+      HOLD_GRACE_SEC: ${HOLD_GRACE_SEC:-120}
+      JWT_PUBLIC_KEY_FILE: /run/secrets/pulsetick-jwt/public.pem
+      # No DATABASE_URL on purpose: direct PostgreSQL access is forbidden here.
+    volumes:
+      - ${JWT_PUBLIC_DIR:-../../secrets/jwt/public}:/run/secrets/pulsetick-jwt:ro
+    ports:
+      - "${BIND_IP:?set BIND_IP (private IP of this server) in .env}:${BOOKING_PORTS:-3001}:3001"

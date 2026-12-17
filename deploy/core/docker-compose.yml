@@ -1,0 +1,34 @@
+# Role "core": core-symfony HTTP API (PHP-FPM, FastCGI on port 9000). 1..N servers.
+#   cd deploy/core && cp .env.example .env && docker compose up -d
+# Needs: postgres, rabbitmq; ../../secrets/jwt (private + public key, see DEPLOY.md).
+# Reached by: gateway only. FastCGI has NO authentication: allow port 9000 from the
+# gateway servers alone (firewall), it is published on the private BIND_IP only.
+# Start it after the "workers" role has applied the database migrations.
+name: pulsetick-core
+
+services:
+  core-symfony:
+    image: ${IMAGE_PREFIX:-pulsetick-prod}/core-symfony:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+    environment:
+      APP_ENV: prod
+      APP_DEBUG: "0"
+      APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
+      # Gateway servers whose X-Forwarded-* headers are trusted.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:?set TRUSTED_PROXIES (gateway IPs) in .env}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pulsetick}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${POSTGRES_HOST:?set POSTGRES_HOST in .env}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-pulsetick}?serverVersion=16&charset=utf8
+      MESSENGER_TRANSPORT_DSN: amqp://${RABBITMQ_USER:-pulsetick}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}@${RABBITMQ_HOST:?set RABBITMQ_HOST in .env}:${RABBITMQ_PORT:-5672}/%2f/messages
+      SEAT_LOCK_TTL_SEC: ${SEAT_LOCK_TTL_SEC:-600} # MUST equal booking and workers
+      JWT_PRIVATE_KEY_PATH: /run/secrets/jwt/private.pem
+      JWT_PUBLIC_KEY_PATH: /run/secrets/jwt/public/public.pem
+      JWT_PASSPHRASE: ${JWT_PASSPHRASE:?set JWT_PASSPHRASE in .env}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:?set PAYMENT_PROVIDER in .env}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?set PAYMENT_WEBHOOK_SECRET in .env}
+      PHP_FPM_MAX_CHILDREN: ${PHP_FPM_MAX_CHILDREN:-32}
+    volumes:
+      - ${JWT_DIR:-../../secrets/jwt}:/run/secrets/jwt:ro
+    ports:
+      - "${BIND_IP:?set BIND_IP (private IP of this server) in .env}:${CORE_PORT:-9000}:9000"
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
